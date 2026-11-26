@@ -1,16 +1,28 @@
 from tkinter import S
 
-from fastapi import FastAPI, Request, HTTPException, status
+from fastapi import FastAPI, Request, HTTPException, status, Depends
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from schemas import PostCreate, PostResponse
+
+from typing import Annotated
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+import models
+from database import Base, engine, get_db
+from schemas import PostCreate, PostResponse, UserCreate, UserResponse
+
+Base.metadata.create_all(bind=engine)
 
 app = FastAPI()
 templates = Jinja2Templates(directory="templates")
 app.mount("/static", StaticFiles(directory="static"), name="static")
+
+app.mount("/media", StaticFiles(directory="media"), name="media")
+
 posts: list[dict] = [
     {
         "id": 1,
@@ -49,7 +61,7 @@ def create_post(post: PostCreate):
     new_post = {
         "id": new_id,
         "title": post.title,
-        "author": post.author,
+        # "author": post.author,
         "content": post.content,
         "date_posted": "1st September, 2026"
     }
