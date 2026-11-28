@@ -13,8 +13,8 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(50), unique=True, nullable=True)
     image_file: Mapped[str | None] = mapped_column(
         String(200),
-        nullable=False,
-        default=True,
+        nullable=True,
+        default=None,
     )
     posts: Mapped[list[Post]] = relationship(back_populates="author", cascade="all, delete-orphan",)
 
