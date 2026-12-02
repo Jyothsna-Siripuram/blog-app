@@ -1,6 +1,6 @@
 ---
 name: review-and-commit
-description: Reviews uncommitted changes with the fastapi-reviewer agent, shows a summary, then commits and pushes to GitHub only after the user approves. Use when the user types /review-and-commit.
+description: Updates README.md if the uncommitted changes affect it, reviews the changes with the fastapi-reviewer agent, shows a summary, then commits and pushes to GitHub only after the user approves. Use when the user types /review-and-commit.
 disable-model-invocation: true
 ---
 
@@ -15,6 +15,29 @@ Run `git status --short --branch`, `git diff HEAD`, and read any untracked files
 - No changes: say so and stop.
 - Not on `main`: tell the user the current branch and use it as the push target.
 - Flag `.env` files, credentials, `*.db` files and uploads under `media/`. Leave them out of the proposed files unless the user explicitly asks for them.
+
+### Update the README if needed
+
+Check whether the changes make any part of `README.md` out of date:
+
+| Change | README section |
+|---|---|
+| Routes in `routers/` | API |
+| Page routes in `main.py` | Web pages |
+| `pyproject.toml`, `.python-version` | Tech stack, Getting started |
+| How the app is started or set up | Getting started |
+| New, moved or removed top-level files or folders | Project structure |
+| Login, uploads, migrations or tests added | Features, Current limitations |
+| `.claude/agents/`, `.claude/skills/` | Claude Code commands, Project structure |
+
+Bug fixes, refactoring and styling usually need no update. If nothing is affected, leave the README alone and say so in step 3.
+
+Otherwise:
+
+- Edit only the affected sections, and keep any text the user wrote.
+- Check every route, path and command you add against the code. Do not describe planned features as finished.
+- Never include secrets, real email addresses or data from `blog.db`.
+- Collect the changes again, so the README is reviewed and listed with the other files.
 
 ## Step 2: Review
 
@@ -36,7 +59,7 @@ Use AskUserQuestion, naming the files, message and branch in the question. Optio
 - **Commit and push**
 - **Commit only**
 - **Fix first**: fix the findings, then restart from step 1
-- **Cancel**: change nothing
+- **Cancel**: commit nothing and leave the files as they are
 
 If the verdict is `Needs fixes`, list **Fix first** first and recommend it.
 
