@@ -35,7 +35,6 @@ async def create_user(user: UserCreate, db: Annotated[AsyncSession, Depends(get_
     new_user = models.User(
         username = user.username,
         email = user.email.lower(),
-        image_file="default.jpg",
     )
     db.add(new_user) #inserts the data into db
     await db.commit()         #commit the data into table
@@ -107,7 +106,6 @@ async def update_user_partial(user_id: int, user_update: UserUpdate, db:Annotate
 async def get_user_posts(user_id: int, db: Annotated[AsyncSession, Depends(get_db)]):
     result = await db.execute(
         select(models.User).where(models.User.id == user_id)
-        .order_by(models.Post.date_posted.desc())
     )
     user = result.scalars().first()
     if not user:
@@ -119,6 +117,7 @@ async def get_user_posts(user_id: int, db: Annotated[AsyncSession, Depends(get_d
         select(models.Post)
         .options(selectinload(models.Post.author))
         .where(models.Post.user_id == user_id)
+        .order_by(models.Post.date_posted.desc())
     )
     posts = result.scalars().all()
     return posts
