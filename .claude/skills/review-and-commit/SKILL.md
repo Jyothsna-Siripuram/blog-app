@@ -6,13 +6,14 @@ disable-model-invocation: true
 
 # Review and Commit
 
-Never commit or push before the user approves in step 4. Approval covers only the files and message shown in that run.
+Never commit or push before the user approves in step 4. Approval covers only the files, message and unpushed commits shown in that run.
 
 ## Step 1: Collect changes
 
-Run `git status --short --branch`, `git diff HEAD`, and read any untracked files.
+Run `git fetch origin`, `git status --short --branch`, `git diff HEAD`, and read any untracked files. List unpushed commits with `git log --oneline origin/<branch>..HEAD`. If the branch is not on the remote yet, use `origin/main..HEAD`.
 
-- No changes: say so and stop.
+- No changes and no unpushed commits: say so and stop.
+- No changes but unpushed commits: show each commit with its files (`git log --stat`), then ask whether to push them or cancel. If approved, check that the list is still the same, push as in step 5, report the result and stop.
 - Not on `main`: tell the user the current branch and use it as the push target.
 - Flag `.env` files, credentials, `*.db` files and uploads under `media/`. Leave them out of the proposed files unless the user explicitly asks for them.
 
@@ -51,15 +52,17 @@ Show the user:
 2. The exact files to be committed, and any left out with the reason
 3. The proposed commit message
 4. The branch and remote it would be pushed to
+5. Any earlier unpushed commits (hash and message), which a push would also publish
+6. Whether this run edited `README.md`, and which sections
 
 ## Step 4: Ask for approval
 
-Use AskUserQuestion, naming the files, message and branch in the question. Options:
+Use AskUserQuestion, naming the files, message, branch and any earlier unpushed commits in the question. Options:
 
 - **Commit and push**
 - **Commit only**
 - **Fix first**: fix the findings, then restart from step 1
-- **Cancel**: commit nothing and leave the files as they are
+- **Cancel**: commit nothing and leave the files as they are. If this run edited `README.md`, say that those edits remain.
 
 If the verdict is `Needs fixes`, list **Fix first** first and recommend it.
 
@@ -69,7 +72,7 @@ If the verdict is `Needs fixes`, list **Fix first** first and recommend it.
 2. If files outside the approved list are already staged, tell the user and ask before continuing.
 3. Stage only the approved files by name. Never use `git add .` or `git add -A`.
 4. Commit with the approved message, plus any attribution lines the session requires.
-5. If the user chose to push, run `git push origin <branch>`.
+5. If the user chose to push, list the unpushed commits again. If there are any besides the new commit and those shown in step 3, ask before continuing. Then run `git push origin <branch>`.
 6. Report the commit hash and whether the push succeeded.
 
 Never force-push, amend, or skip hooks. If a push is rejected or needs a login, show the error and ask the user how to proceed.

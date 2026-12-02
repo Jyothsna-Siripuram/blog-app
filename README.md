@@ -93,12 +93,14 @@ routers/         API routes for users and posts
 templates/       Jinja2 HTML pages
 static/          CSS, JavaScript, icons and the default profile picture
 media/           Profile pictures
+src/             Package stub needed by the uv build
 .claude/         Claude Code agent and skill for this project
 ```
 
 ## Current limitations
 
 - There is no login yet. The Login and Register buttons are placeholders, and anyone who can reach the API can change any data.
+- In the browser, new posts always belong to user 1, and the Edit and Delete buttons appear only on user 1's posts. Use the API for other users' posts.
 - Profile pictures cannot be uploaded through the app.
 - There are no database migrations. Changes to `models.py` do not update tables that already exist.
 - There are no automated tests yet.
