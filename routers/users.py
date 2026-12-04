@@ -7,11 +7,15 @@ from sqlalchemy.orm import selectinload
 
 import models
 from database import get_db
-from schemas import PostResponse, UserCreate, UserResponse, UserUpdate
+from schemas import PostResponse, UserCreate, UserPublic, UserUpdate, Token, UserPrivate
+from datetime import timedelta
+from fastapi.security import OAuth2PasswordRequestForm
+from auth import create_access_token, verify_access_token, hash_password, oauth2_scheme, verify_password
+from config import settings
 
 router = APIRouter()
 
-@router.post("", response_model=UserResponse, status_code=status.HTTP_201_CREATED, name="create user")
+@router.post("", response_model=UserPrivate, status_code=status.HTTP_201_CREATED, name="create user")
 async def create_user(user: UserCreate, db: Annotated[AsyncSession, Depends(get_db)]):
     result = await db.execute(
         select(models.User)
@@ -35,13 +39,45 @@ async def create_user(user: UserCreate, db: Annotated[AsyncSession, Depends(get_
     new_user = models.User(
         username = user.username,
         email = user.email.lower(),
+        password_hash = hash_password(user.password),
     )
     db.add(new_user) #inserts the data into db
     await db.commit()         #commit the data into table
     await db.refresh(new_user)   #reloads the new user object from the db
     return new_user
 
-@router.get("/{user_id}", response_model=UserResponse, name="get specific user with user_id")
+@router.post("/token", response_model=Token)
+async def login_for_access_token(
+    form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    # Look up user by email (case-insensitive)
+    # Note: OAuth2PasswordRequestForm uses "username" field, but we treat it as email
+    result = await db.execute(
+        select(models.User).where(
+            func.lower(models.User.email) == form_data.username.lower(),
+        ),
+    )
+    user = result.scalars().first()
+
+    # Verify user exists and password is correct
+    # Don't reveal which one failed (security best practice)
+    if not user or not verify_password(form_data.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Create access token with user id as subject
+    access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
+    access_token = create_access_token(
+        data={"sub": str(user.id)},
+        expires_delta=access_token_expires,
+    )
+    return Token(access_token=access_token, token_type="bearer")
+
+@router.get("/{user_id}", response_model=UserPublic, name="get specific user with user_id")
 async def get_user(user_id: int, db: Annotated[AsyncSession, Depends(get_db)]):
     result = await db.execute(
         select(models.User).where(models.User.id == user_id)
@@ -51,7 +87,7 @@ async def get_user(user_id: int, db: Annotated[AsyncSession, Depends(get_db)]):
         return user
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="user not found!")
 
-@router.patch("/{user_id}", response_model=UserResponse)
+@router.patch("/{user_id}", response_model=UserPublic)
 async def update_user_partial(user_id: int, user_update: UserUpdate, db:Annotated[AsyncSession, Depends(get_db)]):
     result = await db.execute(
         select(models.User).where(models.User.id == user_id)
