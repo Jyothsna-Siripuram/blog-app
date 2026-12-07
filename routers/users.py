@@ -10,7 +10,7 @@ from database import get_db
 from schemas import PostResponse, UserCreate, UserPublic, UserUpdate, Token, UserPrivate
 from datetime import timedelta
 from fastapi.security import OAuth2PasswordRequestForm
-from auth import create_access_token, verify_access_token, hash_password, oauth2_scheme, verify_password
+from auth import CurrentUser, create_access_token, verify_access_token, hash_password, oauth2_scheme, verify_password
 from config import settings
 
 router = APIRouter()
@@ -77,6 +77,10 @@ async def login_for_access_token(
     )
     return Token(access_token=access_token, token_type="bearer")
 
+@router.get("/me", response_model=UserPrivate)
+async def get_current_user(current_user: CurrentUser):
+    return current_user
+
 @router.get("/{user_id}", response_model=UserPublic, name="get specific user with user_id")
 async def get_user(user_id: int, db: Annotated[AsyncSession, Depends(get_db)]):
     result = await db.execute(
@@ -87,7 +91,7 @@ async def get_user(user_id: int, db: Annotated[AsyncSession, Depends(get_db)]):
         return user
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="user not found!")
 
-@router.patch("/{user_id}", response_model=UserPublic)
+@router.patch("/{user_id}", response_model=UserPrivate)
 async def update_user_partial(user_id: int, user_update: UserUpdate, db:Annotated[AsyncSession, Depends(get_db)]):
     result = await db.execute(
         select(models.User).where(models.User.id == user_id)
