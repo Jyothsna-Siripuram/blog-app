@@ -10,7 +10,7 @@ from database import get_db
 from schemas import PostResponse, UserCreate, UserPublic, UserUpdate, Token, UserPrivate
 from datetime import timedelta
 from fastapi.security import OAuth2PasswordRequestForm
-from auth import CurrentUser, create_access_token, verify_access_token, hash_password, oauth2_scheme, verify_password
+from auth import CurrentUser, create_access_token, hash_password, verify_password
 from config import settings
 
 router = APIRouter()
@@ -92,7 +92,13 @@ async def get_user(user_id: int, db: Annotated[AsyncSession, Depends(get_db)]):
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="user not found!")
 
 @router.patch("/{user_id}", response_model=UserPrivate)
-async def update_user_partial(user_id: int, user_update: UserUpdate, db:Annotated[AsyncSession, Depends(get_db)]):
+async def update_user_partial(
+    user_id: int,
+    user_update: UserUpdate,
+    current_user: CurrentUser,
+    db:Annotated[AsyncSession, Depends(get_db)]):
+    if user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to update user")
     result = await db.execute(
         select(models.User).where(models.User.id == user_id)
     )
@@ -164,7 +170,12 @@ async def get_user_posts(user_id: int, db: Annotated[AsyncSession, Depends(get_d
 
 ##delete user
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_user(user_id: int, db: Annotated[AsyncSession, Depends(get_db)]):
+async def delete_user(
+    user_id: int,
+    current_user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_db)]):
+    if user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to delete user")
     result = await db.execute(
         select(models.User).where(models.User.id == user_id)
     )

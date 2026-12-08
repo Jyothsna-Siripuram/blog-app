@@ -1,8 +1,7 @@
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import HTTPException, status
-from fastapi import Depends
+from fastapi import HTTPException, status, Depends
 import jwt
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
