@@ -1,25 +1,31 @@
+
 """
 Populate the local SQLite blog.db database with sample users and posts.
 
 Run from the directory containing models.py and database.py:
-    python populate.py
+    uv run python populate_db.py
 
-WARNING:
-- This script deletes existing password-reset tokens, posts, and users.
-- Back up blog.db before running if you need to keep existing data.
-- No S3 uploads or HTTP API calls are performed.
+This script:
+- Creates database tables if they do not exist.
+- Creates 6 sample users.
+- Creates 44 sample posts.
+- Updates post dates for pagination testing.
+- Does not delete existing records.
+- Does not perform S3 uploads or HTTP API calls.
 """
 
 import asyncio
 from datetime import UTC, datetime, timedelta
 
 from pwdlib import PasswordHash
-from sqlalchemy import delete, select, update
+from sqlalchemy import select, update
 
 import models
-from database import AsyncSessionLocal, engine
+from database import Base, AsyncSessionLocal, engine
+
 
 password_hasher = PasswordHash.recommended()
+
 
 USERS = [
     {
@@ -32,7 +38,6 @@ USERS = [
         "username": "DefaultDude",
         "email": "TestEmail2@test.com",
         "password": "TestPassword2!",
-        # No image - uses default
     },
     {
         "username": "WillowTheCat",
@@ -59,6 +64,7 @@ USERS = [
         "image": "bronx.png",
     },
 ]
+
 
 POSTS = [
     {
@@ -231,7 +237,7 @@ POSTS = [
     },
     {
         "title": "Movie Quotes!",
-        "content": "'You wanna know how I did it? This is how I did it, Anton. I never saved anything for the swim back.' - 'Gattaca'. One of my favorite movies of all time. As silly as it sounds, that movie is actually one of the main reasons I decided to pursue an internship at NASA back in college. After that internship, I found I had a craving to learn and do more. It pushed me to take programming more seriously, which eventually led me to where I am today... Which is writing a blog post about FastAPI that's just meant to fill space. TLDR: I watched Gattaca and now I'm writing sample blog posts at 3am on a Saturday for this FastAPI tutorial. And you can too!",
+        "content": "'You wanna know how I did it? This is how I did it, Anton. I never saved anything for the swim back.' - 'Gattaca'. One of my favorite movies of all time. As silly as it sounds, that movie is actually one of the main reasons I decided to pursue an internship at NASA back in college. After that internship, I found I had a craving to do more. It pushed me to take programming more seriously, which eventually led me to where I am today... Which is writing a blog post about FastAPI that's just meant to fill space. TLDR: I watched Gattaca and now I'm writing sample blog posts at 3am on a Saturday for a FastAPI tutorial. And you can too!",
     },
 ]
 
@@ -240,14 +246,15 @@ POST_44 = {
     "content": "If you've paginated all the way to this post, the 44th one... you get to learn this fun fact: that my high school football number was #44. Other notable absolute legends who wore number #44 include: Jerry West (NBA - Also fellow WV Native), Hank Aaron (MLB), and Floyd Little (NFL).",
 }
 
+
 def get_user_password_field():
-    """Support the common password field names used by blog User models."""
+    """Find the password hash field on the User model."""
     for field in ("hashed_password", "password_hash"):
         if hasattr(models.User, field):
             return field
+
     raise AttributeError(
-        "models.User must define 'hashed_password' or 'password_hash'. "
-        "Update get_user_password_field() to match your User model."
+        "models.User must define 'hashed_password' or 'password_hash'."
     )
 
 
@@ -256,31 +263,25 @@ def get_post_owner_field():
     for field in ("user_id", "author_id", "owner_id"):
         if hasattr(models.Post, field):
             return field
+
     raise AttributeError(
-        "models.Post must define a user foreign-key field such as "
-        "'user_id' or 'author_id'. Update get_post_owner_field() "
-        "to match your Post model."
+        "models.Post must define a user foreign-key field "
+        "such as 'user_id' or 'author_id'."
     )
 
 
-async def clear_existing_data() -> None:
-    """Delete existing seed data in foreign-key-safe order."""
-    async with AsyncSessionLocal() as db:
-        # Password reset tokens and posts may reference users.
-        if hasattr(models, "PasswordResetToken"):
-            await db.execute(delete(models.PasswordResetToken)) # type: ignore
+async def create_tables():
+    """Create all registered model tables if they do not exist."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
 
-        await db.execute(delete(models.Post))
-        await db.execute(delete(models.User))
-        await db.commit()
-
-    print("Cleared existing database records")
+    print("Database tables created successfully!")
 
 
 async def create_users() -> list[int]:
-    """Create users directly in SQLite and return their database IDs."""
+    """Create sample users and return their database IDs."""
     password_field = get_user_password_field()
-    user_ids: list[int] = []
+    user_ids = []
 
     print(f"\nCreating {len(USERS)} users...")
 
@@ -289,15 +290,17 @@ async def create_users() -> list[int]:
             user_values = {
                 "username": user_data["username"],
                 "email": user_data["email"],
-                password_field: password_hasher.hash(user_data["password"]),
+                password_field: password_hasher.hash(
+                    user_data["password"]
+                ),
             }
 
-            # No profile images are uploaded. Use the local default image
-            # if the User model has an image_file column.
+            # The User model may require a non-null image_file.
             if hasattr(models.User, "image_file"):
                 user_values["image_file"] = "default.jpg"
 
             user = models.User(**user_values)
+
             db.add(user)
             await db.flush()
 
@@ -310,22 +313,27 @@ async def create_users() -> list[int]:
 
 
 async def create_posts(user_ids: list[int]) -> None:
-    """Create all sample posts directly in SQLite."""
+    """Create all sample posts."""
+    if not user_ids:
+        raise ValueError("No users were created. Cannot create posts.")
+
     owner_field = get_post_owner_field()
 
     print(f"\nCreating {len(POSTS) + 1} posts...")
 
     async with AsyncSessionLocal() as db:
-        # Create POST_44 first so it can be made the oldest post.
+
+        # Create POST_44 first so it can become the oldest post.
         first_post = models.Post(
             title=POST_44["title"],
             content=POST_44["content"],
             **{owner_field: user_ids[0]},
         )
+
         db.add(first_post)
         print(f"  Created: '{POST_44['title']}'")
 
-        # Preserve the original script's reverse ordering and user assignment.
+        # Create remaining posts in reverse order.
         for i, post_data in enumerate(reversed(POSTS)):
             user_id = user_ids[i % len(user_ids)]
 
@@ -334,9 +342,11 @@ async def create_posts(user_ids: list[int]) -> None:
                 content=post_data["content"],
                 **{owner_field: user_id},
             )
+
             db.add(post)
 
             title = post_data["title"]
+
             if len(title) > 50:
                 print(f"  Created: '{title[:50]}...'")
             else:
@@ -353,12 +363,14 @@ async def update_post_dates() -> None:
         result = await db.execute(
             select(models.Post).order_by(models.Post.id)
         )
+
         posts = result.scalars().all()
 
         if not posts:
+            print("No posts found to update.")
             return
 
-        # First post (POST_44) is the oldest.
+        # First post (POST_44) becomes the oldest post.
         await db.execute(
             update(models.Post)
             .where(models.Post.id == posts[0].id)
@@ -369,6 +381,7 @@ async def update_post_dates() -> None:
         for i, post in enumerate(posts[1:], start=1):
             days_ago = (len(posts) - i) * 1.5
             hours_offset = (i * 7) % 24
+
             post_date = now - timedelta(
                 days=days_ago,
                 hours=hours_offset,
@@ -382,21 +395,27 @@ async def update_post_dates() -> None:
 
         await db.commit()
 
-    print("Updated post dates")
+    print("Updated post dates successfully!")
 
 
 async def populate() -> None:
     try:
-        # IMPORTANT: this removes the existing seeded users and posts.
-        await clear_existing_data()
+        # Step 1: Create database tables.
+        await create_tables()
 
+        # Step 2: Create sample users.
         user_ids = await create_users()
+
+        # Step 3: Create sample posts.
         await create_posts(user_ids)
+
+        # Step 4: Update post dates.
         await update_post_dates()
 
-        print("\nDone!")
-        print(f"  {len(USERS)} users")
-        print(f"  {len(POSTS) + 1} posts")
+        print("\nDatabase populated successfully!")
+        print(f"Users created: {len(USERS)}")
+        print(f"Posts created: {len(POSTS) + 1}")
+        print("Database: blog.db")
 
     finally:
         await engine.dispose()
