@@ -16,6 +16,7 @@ This script:
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+import selectors
 
 from pwdlib import PasswordHash
 from sqlalchemy import select, update
@@ -422,4 +423,9 @@ async def populate() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(populate())
+    asyncio.run(
+        populate(),
+        loop_factory=lambda: asyncio.SelectorEventLoop(
+            selectors.SelectSelector()
+        ),
+    )
