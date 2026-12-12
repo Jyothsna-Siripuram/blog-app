@@ -155,10 +155,6 @@ async def reset_password(
 
     expires_at = reset_token.expires_at
 
-    # Normalize SQLite's naive datetime to UTC
-    if expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=UTC)
-
     if expires_at <= datetime.now(UTC):
         await db.delete(reset_token)
         await db.commit()
