@@ -37,8 +37,6 @@ app.include_router(posts.router, prefix="/api/posts", tags=["posts"])
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
-app.mount("/media", StaticFiles(directory="media"), name="media")
-
 @app.get("/", include_in_schema=False, name="home")
 @app.get("/posts", include_in_schema=False, name="posts")
 async def home(request: Request, db: Annotated[AsyncSession, Depends(get_db)]):

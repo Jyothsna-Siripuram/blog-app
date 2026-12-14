@@ -1,32 +1,17 @@
-
-"""
-Populate the local SQLite blog.db database with sample users and posts.
-
-Run from the directory containing models.py and database.py:
-    uv run python populate_db.py
-
-This script:
-- Creates database tables if they do not exist.
-- Creates 6 sample users.
-- Creates 44 sample posts.
-- Updates post dates for pagination testing.
-- Does not delete existing records.
-- Does not perform S3 uploads or HTTP API calls.
-"""
-
 import asyncio
 from datetime import UTC, datetime, timedelta
-import selectors
+from pathlib import Path
 
-from pwdlib import PasswordHash
-from sqlalchemy import select, update
+import httpx
+from sqlalchemy import delete, select, update
 
 import models
-from database import Base, AsyncSessionLocal, engine
+from config import settings
+from database import AsyncSessionLocal, engine
+from image_utils import _get_s3_client
+from main import app
 
-
-password_hasher = PasswordHash.recommended()
-
+POPULATE_IMAGES_DIR = Path("populate_images")
 
 USERS = [
     {
@@ -39,6 +24,7 @@ USERS = [
         "username": "DefaultDude",
         "email": "TestEmail2@test.com",
         "password": "TestPassword2!",
+        # No image - uses default
     },
     {
         "username": "WillowTheCat",
@@ -65,7 +51,6 @@ USERS = [
         "image": "bronx.png",
     },
 ]
-
 
 POSTS = [
     {
@@ -238,194 +223,171 @@ POSTS = [
     },
     {
         "title": "Movie Quotes!",
-        "content": "'You wanna know how I did it? This is how I did it, Anton. I never saved anything for the swim back.' - 'Gattaca'. One of my favorite movies of all time. As silly as it sounds, that movie is actually one of the main reasons I decided to pursue an internship at NASA back in college. After that internship, I found I had a craving to do more. It pushed me to take programming more seriously, which eventually led me to where I am today... Which is writing a blog post about FastAPI that's just meant to fill space. TLDR: I watched Gattaca and now I'm writing sample blog posts at 3am on a Saturday for a FastAPI tutorial. And you can too!",
+        "content": "'You wanna know how I did it? This is how I did it, Anton. I never saved anything for the swim back.' - 'Gattaca'. One of my favorite movies of all time. As silly as it sounds, that movie is actually one of the main reasons I decided to pursue an internship at NASA back in college. After that internship, I found I had a craving to learn and do more. It pushed me to take programming more seriously, which eventually led me to where I am today... Which is writing a blog post about FastAPI that's just meant to fill space. TLDR: I watched Gattaca and now I'm writing sample blog posts at 3am on a Saturday for this FastAPI tutorial. And you can too!",
     },
 ]
 
+# The 44th post - always the oldest (easter egg for pagination tutorial)
 POST_44 = {
     "title": "Fun Fact: My High School Football Number Was #44",
     "content": "If you've paginated all the way to this post, the 44th one... you get to learn this fun fact: that my high school football number was #44. Other notable absolute legends who wore number #44 include: Jerry West (NBA - Also fellow WV Native), Hank Aaron (MLB), and Floyd Little (NFL).",
 }
 
 
-def get_user_password_field():
-    """Find the password hash field on the User model."""
-    for field in ("hashed_password", "password_hash"):
-        if hasattr(models.User, field):
-            return field
-
-    raise AttributeError(
-        "models.User must define 'hashed_password' or 'password_hash'."
-    )
-
-
-def get_post_owner_field():
-    """Find the Post foreign-key field that refers to its author."""
-    for field in ("user_id", "author_id", "owner_id"):
-        if hasattr(models.Post, field):
-            return field
-
-    raise AttributeError(
-        "models.Post must define a user foreign-key field "
-        "such as 'user_id' or 'author_id'."
-    )
-
-
-async def create_tables():
-    """Create all registered model tables if they do not exist."""
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-    print("Database tables created successfully!")
-
-
-async def create_users() -> list[int]:
-    """Create sample users and return their database IDs."""
-    password_field = get_user_password_field()
-    user_ids = []
-
-    print(f"\nCreating {len(USERS)} users...")
-
+async def clear_existing_data() -> None:
+    # Delete profile pictures from S3 (need DB records to know which files)
     async with AsyncSessionLocal() as db:
-        for user_data in USERS:
-            user_values = {
-                "username": user_data["username"],
-                "email": user_data["email"],
-                password_field: password_hasher.hash(
-                    user_data["password"]
-                ),
-            }
-
-            # The User model may require a non-null image_file.
-            if hasattr(models.User, "image_file"):
-                user_values["image_file"] = "default.jpg"
-
-            user = models.User(**user_values)
-
-            db.add(user)
-            await db.flush()
-
-            user_ids.append(user.id)
-            print(f"  Created: {user.username}")
-
-        await db.commit()
-
-    return user_ids
-
-
-async def create_posts(user_ids: list[int]) -> None:
-    """Create all sample posts."""
-    if not user_ids:
-        raise ValueError("No users were created. Cannot create posts.")
-
-    owner_field = get_post_owner_field()
-
-    print(f"\nCreating {len(POSTS) + 1} posts...")
-
-    async with AsyncSessionLocal() as db:
-
-        # Create POST_44 first so it can become the oldest post.
-        first_post = models.Post(
-            title=POST_44["title"],
-            content=POST_44["content"],
-            **{owner_field: user_ids[0]},
+        result = await db.execute(
+            select(models.User.image_file).where(models.User.image_file.is_not(None)),
         )
+        filenames = result.scalars().all()
 
-        db.add(first_post)
-        print(f"  Created: '{POST_44['title']}'")
+    if filenames:
+        s3 = _get_s3_client()
+        s3.delete_objects(
+            Bucket=settings.s3_bucket_name,
+            Delete={"Objects": [{"Key": f"profile_pics/{f}"} for f in filenames]},
+        )
+        print(f"Deleted {len(filenames)} images from S3")
 
-        # Create remaining posts in reverse order.
-        for i, post_data in enumerate(reversed(POSTS)):
-            user_id = user_ids[i % len(user_ids)]
-
-            post = models.Post(
-                title=post_data["title"],
-                content=post_data["content"],
-                **{owner_field: user_id},
-            )
-
-            db.add(post)
-
-            title = post_data["title"]
-
-            if len(title) > 50:
-                print(f"  Created: '{title[:50]}...'")
-            else:
-                print(f"  Created: '{title}'")
-
+    # Clear database tables (order respects foreign keys)
+    async with AsyncSessionLocal() as db:
+        await db.execute(delete(models.PasswordResetToken))
+        await db.execute(delete(models.Post))
+        await db.execute(delete(models.User))
         await db.commit()
+    print("Cleared existing data")
 
 
 async def update_post_dates() -> None:
-    """Set sample post dates for pagination demonstrations."""
     now = datetime.now(UTC)
 
     async with AsyncSessionLocal() as db:
-        result = await db.execute(
-            select(models.Post).order_by(models.Post.id)
-        )
-
+        result = await db.execute(select(models.Post).order_by(models.Post.id))
         posts = result.scalars().all()
 
         if not posts:
-            print("No posts found to update.")
             return
 
-        # First post (POST_44) becomes the oldest post.
+        # First post (POST_44) is the oldest - ~90 days ago
         await db.execute(
             update(models.Post)
             .where(models.Post.id == posts[0].id)
-            .values(date_posted=now - timedelta(days=90))
+            .values(date_posted=now - timedelta(days=90)),
         )
 
-        # Remaining posts become progressively newer.
+        # Remaining posts: each ~1.5 days newer than previous
         for i, post in enumerate(posts[1:], start=1):
             days_ago = (len(posts) - i) * 1.5
             hours_offset = (i * 7) % 24
-
-            post_date = now - timedelta(
-                days=days_ago,
-                hours=hours_offset,
-            )
-
+            post_date = now - timedelta(days=days_ago, hours=hours_offset)
             await db.execute(
                 update(models.Post)
                 .where(models.Post.id == post.id)
-                .values(date_posted=post_date)
+                .values(date_posted=post_date),
             )
 
         await db.commit()
-
-    print("Updated post dates successfully!")
+    print("Updated post dates")
 
 
 async def populate() -> None:
-    try:
-        # Step 1: Create database tables.
-        await create_tables()
+    transport = httpx.ASGITransport(app=app)
 
-        # Step 2: Create sample users.
-        user_ids = await create_users()
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://localhost",
+    ) as client:
+        # Clear existing data (S3 images first, then database)
+        await clear_existing_data()
 
-        # Step 3: Create sample posts.
-        await create_posts(user_ids)
+        users: list[dict] = []
 
-        # Step 4: Update post dates.
+        print(f"\nCreating {len(USERS)} users...")
+        for user_data in USERS:
+            response = await client.post(
+                "/api/users",
+                json={
+                    "username": user_data["username"],
+                    "email": user_data["email"],
+                    "password": user_data["password"],
+                },
+            )
+            response.raise_for_status()
+            user = response.json()
+            print(f"  Created: {user['username']}")
+
+            response = await client.post(
+                "/api/users/token",
+                data={
+                    "username": user_data["email"],
+                    "password": user_data["password"],
+                },
+            )
+            response.raise_for_status()
+            token = response.json()["access_token"]
+
+            if image_name := user_data.get("image"):
+                image_path = POPULATE_IMAGES_DIR / image_name
+                if image_path.exists():
+                    response = await client.patch(
+                        f"/api/users/{user['id']}/picture",
+                        files={
+                            "file": (
+                                image_name,
+                                image_path.read_bytes(),
+                                "image/png",
+                            ),
+                        },
+                        headers={"Authorization": f"Bearer {token}"},
+                    )
+                    response.raise_for_status()
+                    print(f"    Uploaded: {image_name}")
+
+            users.append(
+                {"id": user["id"], "username": user["username"], "token": token},
+            )
+
+        print(f"\nCreating {len(POSTS) + 1} posts...")
+
+        # First create POST_44 (will become oldest after date update)
+        response = await client.post(
+            "/api/posts",
+            json={"title": POST_44["title"], "content": POST_44["content"]},
+            headers={"Authorization": f"Bearer {users[0]['token']}"},
+        )
+        response.raise_for_status()
+        print(f"  Created: '{POST_44['title']}'")
+
+        # Create remaining posts in reverse (last in list = oldest, first = newest)
+        for i, post_data in enumerate(reversed(POSTS)):
+            user = users[i % len(users)]
+            response = await client.post(
+                "/api/posts",
+                json={
+                    "title": post_data["title"],
+                    "content": post_data["content"],
+                },
+                headers={"Authorization": f"Bearer {user['token']}"},
+            )
+            response.raise_for_status()
+            title = post_data["title"]
+            print(
+                f"  Created: '{title[:50]}...'"
+                if len(title) > 50
+                else f"  Created: '{title}'",
+            )
+
+        print("\nUpdating post dates...")
         await update_post_dates()
 
-        print("\nDatabase populated successfully!")
-        print(f"Users created: {len(USERS)}")
-        print(f"Posts created: {len(POSTS) + 1}")
-        print("Database: blog.db")
+    await engine.dispose()
 
-    finally:
-        await engine.dispose()
+    print("\nDone!")
+    print(f"  {len(USERS)} users")
+    print(f"  {len(POSTS) + 1} posts")
+    print("  Profile pictures uploaded to S3")
 
 
 if __name__ == "__main__":
-    asyncio.run(
-        populate(),
-        loop_factory=lambda: asyncio.SelectorEventLoop(
-            selectors.SelectSelector()
-        ),
-    )
+    asyncio.run(populate())
